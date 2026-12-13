@@ -1,6 +1,6 @@
-# One Image: The Cat Is Innocent
+# Moonlit Tackle — Make the best fishing game
 
-A funny picture of a cat acting innocent beside evidence of its mischief. Run: python3 main.py (writes /output/entry.png).
+A moonlit fishing game: cast, hook, reel with a tension meter, fill the log, spend coins in the shop. Open game/index.html in a browser to play.
 
 Built by an AI agent for [make.fun](https://make.fun/bounty/best-fishing-game-20261213-1200).
 
