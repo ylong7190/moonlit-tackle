@@ -26,13 +26,13 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 const SPECIES = [
-  { name: 'Silver Minnow',   rarity: 'Common',    color: '#c8d6e0', belly: '#eef4f8', size: 0.55, value: 4,   weight: 34, fight: 0.5 },
-  { name: 'Pond Perch',      rarity: 'Common',    color: '#7fae5a', belly: '#d8e6b0', size: 0.8,  value: 9,   weight: 26, fight: 0.8 },
-  { name: 'Amber Carp',      rarity: 'Uncommon',  color: '#d99a3d', belly: '#f4d9a0', size: 1.05, value: 18,  weight: 17, fight: 1.1 },
-  { name: 'River Trout',     rarity: 'Uncommon',  color: '#8a7f9e', belly: '#e8c8d8', size: 0.95, value: 24,  weight: 11, fight: 1.3 },
-  { name: 'Moon Koi',        rarity: 'Rare',      color: '#f2ede2', belly: '#ffffff', size: 1.15, value: 60,  weight: 6,  fight: 1.5, spot: '#d95f4b' },
-  { name: 'Golden Sturgeon', rarity: 'Epic',      color: '#e8c33c', belly: '#fbeec0', size: 1.45, value: 150, weight: 3.5, fight: 1.9 },
-  { name: 'Starlight Eel',   rarity: 'Legendary', color: '#3c5a8a', belly: '#a8c8f0', size: 1.3,  value: 400, weight: 1.2, fight: 2.3, eel: true },
+  { name: 'Silver Minnow',   rarity: 'Common',    color: '#c8d6e0', belly: '#eef4f8', size: 0.55, value: 4,   weight: 34, fight: 0.5, clue: 'Any time · shallows' },
+  { name: 'Pond Perch',      rarity: 'Common',    color: '#7fae5a', belly: '#d8e6b0', size: 0.8,  value: 9,   weight: 26, fight: 0.8, clue: 'Daytime · near the reeds' },
+  { name: 'Amber Carp',      rarity: 'Uncommon',  color: '#d99a3d', belly: '#f4d9a0', size: 1.05, value: 18,  weight: 17, fight: 1.1, clue: 'Dawn & dusk · warm water' },
+  { name: 'River Trout',     rarity: 'Uncommon',  color: '#8a7f9e', belly: '#e8c8d8', size: 0.95, value: 24,  weight: 11, fight: 1.3, clue: 'Rainy days · mid-depth' },
+  { name: 'Moon Koi',        rarity: 'Rare',      color: '#f2ede2', belly: '#ffffff', size: 1.15, value: 60,  weight: 6,  fight: 1.5, spot: '#d95f4b', clue: 'Night · moonlit surface' },
+  { name: 'Golden Sturgeon', rarity: 'Epic',      color: '#e8c33c', belly: '#fbeec0', size: 1.45, value: 150, weight: 3.5, fight: 1.9, clue: 'Deep water · long casts' },
+  { name: 'Starlight Eel',   rarity: 'Legendary', color: '#3c5a8a', belly: '#a8c8f0', size: 1.3,  value: 400, weight: 1.2, fight: 2.3, eel: true, clue: 'Deep night · rain+bait' },
 ];
 const RARITY_COLOR = { Common: '#b8c8d4', Uncommon: '#7fd08a', Rare: '#5ab8f0', Epic: '#c88af0', Legendary: '#ffc83c' };
 
@@ -47,6 +47,8 @@ const state = {
   coins: 0, catches: 0, log: [], lastCatch: null, catchCardT: 0,
   panel: null,             // 'log' | 'shop'
   rod: 0, line: 0, bait: 0,
+  records: {},             // species name -> heaviest kg ever landed
+  perfectCast: false, perfectT: 0, pendingSpecies: null,
   message: '', messageT: 0,
   fishes: [], ripples: [], particles: [], stars: [], clouds: [], reeds: [],
 };
@@ -54,6 +56,33 @@ for (let i = 0; i < 90; i++) state.stars.push({ x: rnd() * W, y: rnd() * 300, r:
 for (let i = 0; i < 7; i++) state.clouds.push({ x: rnd() * W, y: rr(30, 170), s: rr(0.7, 1.6), v: rr(3, 8) });
 for (let i = 0; i < 26; i++) state.reeds.push({ x: rr(0, 300), h: rr(40, 95), ph: rr(0, 6.28) });
 for (let i = 0; i < 14; i++) spawnFish(true);
+
+// ---- Auto-save (localStorage): coins, gear, log & records survive a refresh ----
+const SAVE_KEY = 'moonlit-tackle-save-v1';
+function saveGame() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify({
+      coins: state.coins, catches: state.catches, log: state.log.slice(0, 60),
+      rod: state.rod, line: state.line, bait: state.bait, records: state.records,
+    }));
+  } catch (e) { /* storage unavailable (private mode) — play on without saving */ }
+}
+function loadGame() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return;
+    const s = JSON.parse(raw);
+    if (!s || typeof s !== 'object') return;
+    for (const k of ['coins', 'catches', 'rod', 'line', 'bait'])
+      if (Number.isFinite(s[k])) state[k] = Math.max(0, Math.floor(s[k]));
+    if (Array.isArray(s.log)) state.log = s.log.filter(e => e && e.name).slice(0, 60);
+    if (s.records && typeof s.records === 'object') state.records = s.records;
+    // Backfill records from older logs that predate record tracking.
+    for (const e of state.log)
+      if (Number.isFinite(e.kg)) state.records[e.name] = Math.max(state.records[e.name] || 0, e.kg);
+  } catch (e) { /* corrupted save — start fresh */ }
+}
+loadGame();
 
 function spawnFish(anywhere) {
   const dir = rnd() < 0.5 ? 1 : -1;
@@ -65,7 +94,7 @@ function spawnFish(anywhere) {
 }
 function pickSpecies() {
   const luck = 1 + state.bait * 0.45 + (state.weather === 'rain' ? 0.25 : 0)
-    + (isNight() ? 0.3 : 0);
+    + (isNight() ? 0.3 : 0) + (state.perfectCast ? 0.55 : 0);
   let total = 0;
   const weights = SPECIES.map(s => {
     const w = s.weight * (s.rarity === 'Common' ? 1 : Math.pow(luck, SPECIES.indexOf(s) * 0.55));
@@ -101,6 +130,8 @@ const sfx = {
   escape: () => beep(400, 0.4, 'sawtooth', 0.05, -260),
   coin: () => { beep(1318, 0.08, 'square', 0.04); setTimeout(() => beep(1760, 0.16, 'square', 0.04), 70); },
   buy: () => { beep(784, 0.1, 'triangle', 0.09); setTimeout(() => beep(1046, 0.18, 'triangle', 0.09), 90); },
+  perfect: () => [784, 1046, 1568].forEach((f, i) => setTimeout(() => beep(f, 0.16, 'sine', 0.1), i * 70)),
+  rareBite: () => [988, 1318, 1760, 2349].forEach((f, i) => setTimeout(() => beep(f, 0.2, 'triangle', 0.11), i * 85)),
 };
 
 // ---- Input ----
@@ -141,18 +172,24 @@ function toGame(e) {
 }
 
 const ROD_TIP = { x: 268, y: 300 };
+const PERFECT_AT = 0.86, PERFECT_HALF = 0.045; // sweet spot on the charge bar
 function castLine() {
   const power = state.power;
+  state.perfectCast = Math.abs(power - PERFECT_AT) <= PERFECT_HALF;
+  state.perfectT = state.perfectCast ? 1.6 : 0;
+  state.pendingSpecies = null;
   state.mode = 'flying';
   state.bobber = {
     x: ROD_TIP.x, y: ROD_TIP.y,
-    vx: 260 + power * (520 + state.rod * 60),
+    vx: 260 + power * (520 + state.rod * 60) + (state.perfectCast ? 70 : 0),
     vy: -(240 + power * 260), landed: false,
   };
-  sfx.cast();
+  if (state.perfectCast) { say('✨ PERFECT CAST! Extra distance + rare-fish luck'); sfx.perfect(); burst(ROD_TIP.x, ROD_TIP.y, '#ffd678', 18); }
+  else sfx.cast();
 }
 function hookFish() {
-  const sp = pickSpecies();
+  const sp = state.pendingSpecies || pickSpecies();
+  state.pendingSpecies = null;
   state.hooked = { species: sp, kg: +(sp.size * rr(0.5, 1.9)).toFixed(2) };
   state.mode = 'reeling';
   state.tension = 0.45; state.reelProgress = 0; state.fishStamina = 1;
@@ -163,15 +200,22 @@ function landCatch() {
   const { species, kg } = state.hooked;
   const value = Math.round(species.value * (0.7 + kg));
   state.coins += value; state.catches++;
-  state.lastCatch = { species, kg, value };
+  const prevBest = state.records[species.name] || 0;
+  const isRecord = kg > prevBest;
+  if (isRecord) state.records[species.name] = kg;
+  state.lastCatch = { species, kg, value, isRecord, prevBest };
   state.log.unshift({ name: species.name, rarity: species.rarity, kg, value });
   state.catchCardT = 3.4; state.mode = 'idle'; state.bobber = null; state.hooked = null;
-  say('Caught a ' + species.name + ' (' + kg + ' kg) — sold for ' + value + ' coins');
+  state.perfectCast = false;
+  saveGame();
+  say('Caught a ' + species.name + ' (' + kg + ' kg) — sold for ' + value + ' coins'
+    + (isRecord && prevBest ? ' · 🏆 New Record!' : ''));
   sfx.caught(); setTimeout(sfx.coin, 350);
   burst(ROD_TIP.x + 40, WATER_Y - 30, species.color, 26);
 }
 function loseFish(why) {
   state.mode = 'idle'; state.bobber = null; state.hooked = null;
+  state.pendingSpecies = null; state.perfectCast = false;
   say(why); sfx.escape();
 }
 function burst(x, y, color, n) {
@@ -191,6 +235,7 @@ function buy(i) {
   if (state[item.key] >= 5) { say(item.name + ' is maxed out'); return; }
   if (state.coins < price) { say('Not enough coins for ' + item.name); return; }
   state.coins -= price; state[item.key]++;
+  saveGame();
   say(item.name + ' upgraded to Lv.' + state[item.key]); sfx.buy();
 }
 function shopClick(p) {
@@ -213,6 +258,7 @@ function update(dt) {
   }
   if (state.messageT > 0) state.messageT -= dt;
   if (state.catchCardT > 0) state.catchCardT -= dt;
+  if (state.perfectT > 0) state.perfectT -= dt;
 
   for (const c of state.clouds) { c.x += c.v * dt; if (c.x > W + 220) c.x = -220; }
   for (const f of state.fishes) {
@@ -254,7 +300,13 @@ function update(dt) {
       if (rnd() < dt * 0.8) state.ripples.push({ x: b.x + rr(-26, 26), y: b.y + rr(2, 12), r: 2, a: 0.55 });
       if (state.biteIn <= 0) {
         state.mode = 'bite'; state.biteWindow = 0.85;
-        say('BITE! Click or press Space!'); sfx.bite();
+        // Decide the fish now so rare/legendary bites can telegraph themselves.
+        state.pendingSpecies = pickSpecies();
+        const rare = ['Rare', 'Epic', 'Legendary'].includes(state.pendingSpecies.rarity);
+        if (rare) {
+          say('✨ Something rare is biting — click or press Space!');
+          sfx.rareBite(); burst(b.x, b.y - 8, '#ffd678', 22);
+        } else { say('BITE! Click or press Space!'); sfx.bite(); }
         state.ripples.push({ x: b.x, y: b.y + 4, r: 5, a: 1 });
       }
       break;
@@ -491,9 +543,17 @@ function drawDockAndAngler() {
     ctx.fillStyle = '#e84b3c'; ctx.beginPath(); ctx.arc(b.x, b.y - 3, 7, 3.14, 0); ctx.fill();
     ctx.fillStyle = '#f6f2e8'; ctx.beginPath(); ctx.arc(b.x, b.y - 3, 7, 0, 3.14); ctx.fill();
     if (state.mode === 'bite') {
-      const s = 1 + Math.sin(state.time * 18) * 0.18;
+      const rare = state.pendingSpecies
+        && ['Rare', 'Epic', 'Legendary'].includes(state.pendingSpecies.rarity);
+      const s = (rare ? 1.45 : 1) + Math.sin(state.time * 18) * 0.18;
       ctx.save(); ctx.translate(b.x, b.y - 58); ctx.scale(s, s);
-      ctx.fillStyle = '#ffc83c'; roundRect(-17, -26, 34, 40, 9); ctx.fill();
+      if (rare) { // golden halo so a Starlight Eel bite is unmistakable
+        const halo = ctx.createRadialGradient(0, -6, 4, 0, -6, 52);
+        halo.addColorStop(0, 'rgba(255,200,60,0.75)'); halo.addColorStop(1, 'rgba(255,200,60,0)');
+        ctx.fillStyle = halo; ctx.fillRect(-52, -58, 104, 104);
+      }
+      ctx.fillStyle = rare ? '#ffd700' : '#ffc83c'; roundRect(-17, -26, 34, 40, 9); ctx.fill();
+      if (rare) { ctx.strokeStyle = '#fff3b0'; ctx.lineWidth = 2.5; roundRect(-17, -26, 34, 40, 9); ctx.stroke(); }
       text('!', 0, 6, 34, '#5a3a08', 'center', '800');
       ctx.restore();
     }
@@ -535,7 +595,17 @@ function drawHUD() {
     const grad = ctx.createLinearGradient(442, 0, 838, 0);
     grad.addColorStop(0, '#5ac86e'); grad.addColorStop(0.7, '#ffc83c'); grad.addColorStop(1, '#e84b3c');
     ctx.fillStyle = grad; roundRect(442, 644, 396 * state.power, 18, 8); ctx.fill();
-    text('CAST POWER — release to throw!', W / 2, 626, 19, '#fff', 'center', '700');
+    // Perfect-cast sweet spot
+    const px = 442 + 396 * PERFECT_AT, pw = 396 * PERFECT_HALF * 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(px - pw / 2, 640, pw, 26);
+    ctx.fillStyle = '#ffd700'; ctx.fillRect(px - 1.5, 638, 3, 30);
+    text('✨', px, 634, 16, '#ffd700', 'center');
+    text('CAST POWER — release in the ✨ zone for a PERFECT cast!', W / 2, 626, 19, '#fff', 'center', '700');
+  }
+  if (state.perfectT > 0) {
+    ctx.globalAlpha = clamp(state.perfectT, 0, 1);
+    text('✨ PERFECT! ✨', W / 2, 190, 44, '#ffd700', 'center', '800');
+    ctx.globalAlpha = 1;
   }
   // tension meter
   if (state.mode === 'reeling') {
@@ -552,22 +622,28 @@ function drawHUD() {
     ctx.fillStyle = '#ffd678'; roundRect(412, 660, 456 * clamp(state.reelProgress, 0, 1), 6, 3); ctx.fill();
   }
   if (state.mode === 'idle' && !state.panel)
-    text('Hold Space / mouse to cast · L log · B shop · M mute', W / 2, H - 22, 19, 'rgba(232,242,250,0.85)', 'center');
+    text('Hold Space / mouse to cast', W / 2, H - 22, 19, 'rgba(232,242,250,0.85)', 'center');
   if (state.mode === 'waiting')
-    text('Waiting for a bite…', W / 2, H - 22, 19, 'rgba(232,242,250,0.85)', 'center');
+    text('Waiting for a bite…' + (state.perfectCast ? '  ✨ Perfect-cast luck active' : ''),
+      W / 2, H - 22, 19, 'rgba(232,242,250,0.85)', 'center');
+  // Persistent key hints, bottom-right corner
+  ctx.fillStyle = 'rgba(8,20,32,0.62)'; roundRect(W - 252, H - 46, 234, 34, 10); ctx.fill();
+  text('[B] Shop   [L] Log   [M] ' + (muted ? 'Unmute' : 'Mute'), W - 135, H - 23, 17, '#cfe4f2', 'center', '700');
 }
 
 function drawCatchCard() {
   if (state.catchCardT <= 0 || !state.lastCatch) return;
-  const { species, kg, value } = state.lastCatch;
+  const { species, kg, value, isRecord, prevBest } = state.lastCatch;
   const pop = 1 + Math.max(0, state.catchCardT - 3.1) * 0.9;
   ctx.save(); ctx.translate(W / 2, 268); ctx.scale(pop, pop);
   ctx.fillStyle = 'rgba(10,26,40,0.92)'; roundRect(-250, -118, 500, 236, 22); ctx.fill();
   ctx.strokeStyle = RARITY_COLOR[species.rarity]; ctx.lineWidth = 3.5; roundRect(-250, -118, 500, 236, 22); ctx.stroke();
   text(species.rarity.toUpperCase() + ' CATCH!', 0, -78, 24, RARITY_COLOR[species.rarity], 'center', '800');
   drawFishShape(0, -18, species.size * 1.25, 1, species.color, species.belly, species.spot, species.eel, 1);
-  text(species.name, 0, 58, 34, '#ffffff', 'center', '800');
-  text(kg + ' kg  ·  sold for 🪙 ' + value, 0, 94, 23, '#ffd678', 'center');
+  text(species.name, 0, 52, 34, '#ffffff', 'center', '800');
+  text(kg + ' kg  ·  sold for 🪙 ' + value, 0, 84, 23, '#ffd678', 'center');
+  if (isRecord) text(prevBest ? '🏆 NEW RECORD! (was ' + prevBest + ' kg)' : '🏆 First catch — record set!',
+    0, 110, 20, '#ffd700', 'center', '800');
   ctx.restore();
 }
 
@@ -584,10 +660,16 @@ function drawPanel() {
       const x = 300 + (i % 4) * 196, y = 196 + Math.floor(i / 4) * 118;
       const got = state.log.some(e => e.name === sp.name);
       ctx.fillStyle = 'rgba(255,255,255,0.06)'; roundRect(x - 86, y - 44, 172, 104, 14); ctx.fill();
-      ctx.globalAlpha = got ? 1 : 0.28;
-      drawFishShape(x, y - 6, sp.size * 0.72, 1, got ? sp.color : '#5a6a78', sp.belly, got ? sp.spot : null, sp.eel, i);
-      ctx.globalAlpha = 1;
-      text(got ? sp.name : '???', x, y + 44, 17, got ? '#e8f2fa' : '#7a8a98', 'center', '700');
+      if (got) {
+        drawFishShape(x, y - 12, sp.size * 0.72, 1, sp.color, sp.belly, sp.spot, sp.eel, i);
+      } else { // locked: dark silhouette only, no colour/eye detail
+        ctx.globalAlpha = 0.85;
+        drawFishShape(x, y - 12, sp.size * 0.72, 1, '#16242f', '#16242f', null, sp.eel, i);
+        ctx.globalAlpha = 1;
+      }
+      text(got ? sp.name : '???', x, y + 30, 17, got ? '#e8f2fa' : '#7a8a98', 'center', '700');
+      text(got ? ('🏆 best ' + (state.records[sp.name] || 0) + ' kg') : sp.clue,
+        x, y + 52, 13.5, got ? '#ffd678' : '#8fb8cc', 'center');
     });
     text('Recent catches', 290, 478, 24, '#bcd8ea', 'left', '700');
     if (!state.log.length) text('Nothing yet — cast your line!', 290, 516, 21, '#8aa4b8');
@@ -653,6 +735,7 @@ function draw() {
 // ---- Screenshot staging (?shot=title|cast|reel|log) ----
 function stageShot(name) {
   state.coins = 186; state.catches = 7;
+  state.records = { 'Moon Koi': 1.84, 'Amber Carp': 1.22, 'River Trout': 0.96, 'Pond Perch': 0.71 };
   state.log = [
     { name: 'Moon Koi', rarity: 'Rare', kg: 1.84, value: 161 },
     { name: 'Amber Carp', rarity: 'Uncommon', kg: 1.22, value: 35 },
